@@ -109,4 +109,20 @@ describe("wsl-deploy", () => {
       assert.ok(typeof dir === "string" && dir.length > 0);
     });
   });
+
+  describe("resolveWindowsExePath", () => {
+    const { resolveWindowsExePath } = require("../src/wsl-deploy");
+
+    it("returns null for dev (unpackaged) builds — no standalone .exe to hand to WSL", () => {
+      assert.strictEqual(resolveWindowsExePath({ isPackaged: false }), null);
+    });
+
+    it("returns the exe path one level above resourcesPath when packaged", () => {
+      const result = resolveWindowsExePath({
+        isPackaged: true,
+        resourcesPath: "C:\\Users\\Jason\\Documents\\Apps\\Clawd on Desk\\resources",
+      });
+      assert.strictEqual(result, "C:\\Users\\Jason\\Documents\\Apps\\Clawd on Desk\\Clawd on Desk.exe");
+    });
+  });
 });

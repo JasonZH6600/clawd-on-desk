@@ -16,6 +16,7 @@ const childProcess = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { execInWsl, getWslHomeDir, isWindows } = require("./wsl-utils");
+const { windowsPathToWslPath } = require("../hooks/codex-install-utils");
 
 // All .js files in the hooks/ directory — the full set is needed because
 // different agent install scripts have different dependencies
@@ -89,6 +90,20 @@ function resolveHooksDir({ isPackaged } = {}) {
     return path.join(process.resourcesPath, "app.asar.unpacked", "hooks");
   }
   return path.join(__dirname, "..", "hooks");
+}
+
+// Resolve the Windows-side Clawd on Desk executable, mirroring the same
+// algorithm hooks/auto-start.js uses for its own win32 launch branch. Only
+// meaningful for packaged installs — dev builds have no standalone .exe to
+// hand to WSL, so callers must skip this step when isPackaged is false.
+// Uses path.win32.* explicitly so this behaves identically when the test
+// suite drives it from a Linux/WSL host (see resolveWindowsNodeBinSync in
+// hooks/server-config.js for the same caution).
+function resolveWindowsExePath({ isPackaged, resourcesPath } = {}) {
+  if (!isPackaged) return null;
+  const resources = resourcesPath || process.resourcesPath;
+  const installDir = path.win32.resolve(resources, "..");
+  return path.win32.join(installDir, "Clawd on Desk.exe");
 }
 
 // Pipe a file's content into WSL via stdin → cat > file.
@@ -235,6 +250,28 @@ async function deployToWsl(distro, options = {}) {
   }
   emit("copy-files", "ok", null, { copied, total: fileEntries.length });
 
+  // 3.5. Push the Windows Clawd executable path so WSL's auto-start hook
+  // (claude-code only) knows what to spawn when it can't reach a running
+  // Clawd. Best-effort: failure here does not block the rest of the
+  // pairing, and auto-start.js already no-ops when the file never arrives.
+  let autoStartEnv = "";
+  if (agentId === "claude-code") {
+    emit("push-windows-path", "start");
+    const exePath = resolveWindowsExePath(options);
+    const wslExePath = exePath ? windowsPathToWslPath(exePath) : null;
+    if (wslExePath) {
+      const pathResult = await pipeFileToWsl(distro, hooksTargetDir, "windows-app-path", wslExePath, options);
+      if (pathResult.ok) {
+        emit("push-windows-path", "ok");
+        autoStartEnv = "CLAWD_WSL_AUTOSTART='1' ";
+      } else {
+        emit("push-windows-path", "warn", pathResult.error || "failed to write windows-app-path");
+      }
+    } else {
+      emit("push-windows-path", "skip", "dev build has no packaged .exe");
+    }
+  }
+
   // 4. Run agent-specific install script inside WSL.
   // Pass CLAWD_WSL_DISTRO so install.js's buildCommandHookSpec detects WSL
   // and emits plain (unquoted) command format. Without this, the hook runner
@@ -246,7 +283,7 @@ async function deployToWsl(distro, options = {}) {
   const distroEscaped = distro.replace(/'/g, "'\\''");
   const runResult = await execInWsl(
     distro,
-    `cd '${hooksTargetDirEscaped}' && CLAWD_WSL_DISTRO='${distroEscaped}' node ${installScript}`,
+    `cd '${hooksTargetDirEscaped}' && CLAWD_WSL_DISTRO='${distroEscaped}' ${autoStartEnv}node ${installScript}`,
     { ...options, shell: "bash", shellFlags: ["-l", "-i", "-c"], timeout: 60000 }
   );
   if (runResult.code !== 0) {
@@ -374,6 +411,7 @@ module.exports = {
   getAgentUninstallCommand,
   parseConnectivityProbe,
   resolveHooksDir,
+  resolveWindowsExePath,
   pipeFileToWsl,
   collectHookFiles,
 };
