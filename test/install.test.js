@@ -1000,6 +1000,27 @@ describe("Hook installer version compatibility", () => {
     assert.ok(autoStartHooks[0].command.startsWith('"/usr/local/bin/node" "'), autoStartHooks[0].command);
   });
 
+  it("registers a WSL-formatted auto-start hook when autoStart + wslDistro are both set", () => {
+    const settingsPath = makeTempSettings({});
+    registerHooks({
+      silent: true,
+      settingsPath,
+      autoStart: true,
+      platform: "linux",
+      wslDistro: "Ubuntu",
+      nodeBin: "/usr/bin/node",
+      claudeVersionInfo: { version: "2.1.78", source: "test", status: "known" },
+    });
+
+    const settings = readSettings(settingsPath);
+    const autoStartHooks = getCommandHookEntries(settings, "SessionStart", "auto-start.js");
+    assert.strictEqual(autoStartHooks.length, 1);
+    assert.ok(!("shell" in autoStartHooks[0]), "WSL auto-start hook must not carry a shell field");
+    assert.ok(autoStartHooks[0].command.startsWith("/usr/bin/node "), autoStartHooks[0].command);
+    assert.strictEqual(autoStartHooks[0].async, true);
+    assert.strictEqual(autoStartHooks[0].timeout, 15);
+  });
+
   it("updates stale Windows auto-start hooks to PowerShell format", () => {
     const settingsPath = makeTempSettings({
       hooks: {

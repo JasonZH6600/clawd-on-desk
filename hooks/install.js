@@ -1636,7 +1636,11 @@ module.exports = {
 if (require.main === module) {
   try {
     const remote = process.argv.includes("--remote");
-    registerHooks({ remote });
+    // Set by src/wsl-deploy.js's one-click pairing after it successfully
+    // pushes windows-app-path (see hooks/auto-start.js) — registers the
+    // SessionStart hook that launches Windows Clawd from WSL.
+    const autoStart = process.env.CLAWD_WSL_AUTOSTART === "1";
+    registerHooks({ remote, autoStart });
     // Keep the CLI symmetric with hooks/uninstall.js, which unregisters the
     // statusline: without this, a manual uninstall + reinstall cycle loses
     // the statusline until the next app startup sync. Remote installs skip
