@@ -5,6 +5,7 @@
 // Uses shared server discovery helpers and should exit quickly in normal cases.
 
 const { spawn } = require("child_process");
+const fs = require("fs");
 const path = require("path");
 const { discoverClawdPort } = require("./server-config");
 const { buildElectronLaunchConfig } = require("./shared-process");
@@ -60,12 +61,44 @@ function main(deps = {}) {
   });
 }
 
-function launchApp() {
-  const isPackaged = __dirname.includes("app.asar");
-  const isWin = process.platform === "win32";
-  const isMac = process.platform === "darwin";
+function isWslEnvironment(options = {}) {
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  return platform === "linux" && !!env.WSL_DISTRO_NAME;
+}
 
+// windows-app-path is written by src/wsl-deploy.js during one-click pairing
+// — it holds the /mnt/... path to the Windows Clawd on Desk.exe. A missing
+// file means this distro was paired before this feature existed (or never
+// paired at all); that's an expected, silent no-op, not an error.
+function launchWindowsAppFromWsl(options = {}) {
+  const readFileSync = options.readFileSync || fs.readFileSync;
+  const spawnFn = options.spawn || spawn;
+  const configPath = options.configPath || path.join(__dirname, "windows-app-path");
+
+  let exePath;
   try {
+    exePath = readFileSync(configPath, "utf8").trim();
+  } catch {
+    return false;
+  }
+  if (!exePath) return false;
+
+  spawnFn(exePath, [], { detached: true, stdio: "ignore" }).unref();
+  return true;
+}
+
+function launchApp(options = {}) {
+  try {
+    if (isWslEnvironment(options)) {
+      launchWindowsAppFromWsl(options);
+      return;
+    }
+
+    const isPackaged = __dirname.includes("app.asar");
+    const isWin = process.platform === "win32";
+    const isMac = process.platform === "darwin";
+
     if (isPackaged) {
       if (isWin) {
         // __dirname: <install>/resources/app.asar.unpacked/hooks
@@ -123,6 +156,8 @@ module.exports = {
   STARTUP_DISCOVER_TIMEOUT_MS,
   STARTUP_POLL_INTERVAL_MS,
   waitForClawdPort,
+  isWslEnvironment,
+  launchWindowsAppFromWsl,
   launchApp,
   main,
 };

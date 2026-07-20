@@ -7,6 +7,8 @@ const {
   INITIAL_DISCOVER_TIMEOUT_MS,
   STARTUP_DISCOVER_TIMEOUT_MS,
   waitForClawdPort,
+  isWslEnvironment,
+  launchWindowsAppFromWsl,
   main,
 } = require("../hooks/auto-start");
 
@@ -106,4 +108,50 @@ test("waitForClawdPort gives up after the startup deadline", async () => {
     ["discover", 10, 300],
     ["done", null, 300],
   ]);
+});
+
+test("isWslEnvironment is true when platform is linux and WSL_DISTRO_NAME is set", () => {
+  assert.strictEqual(
+    isWslEnvironment({ platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu" } }),
+    true
+  );
+});
+
+test("isWslEnvironment is false on linux without WSL_DISTRO_NAME (native Linux packaged app)", () => {
+  assert.strictEqual(isWslEnvironment({ platform: "linux", env: {} }), false);
+});
+
+test("isWslEnvironment is false on win32 even if WSL_DISTRO_NAME leaks through", () => {
+  assert.strictEqual(
+    isWslEnvironment({ platform: "win32", env: { WSL_DISTRO_NAME: "Ubuntu" } }),
+    false
+  );
+});
+
+test("launchWindowsAppFromWsl spawns the exe path read from windows-app-path", () => {
+  const calls = [];
+  const result = launchWindowsAppFromWsl({
+    readFileSync: () => "/mnt/c/Users/Jason/Documents/Apps/Clawd on Desk/Clawd on Desk.exe\n",
+    spawn: (...args) => {
+      calls.push(args);
+      return { unref() { calls.push(["unref"]); } };
+    },
+  });
+
+  assert.strictEqual(result, true);
+  assert.strictEqual(calls[0][0], "/mnt/c/Users/Jason/Documents/Apps/Clawd on Desk/Clawd on Desk.exe");
+  assert.deepStrictEqual(calls[0][1], []);
+  assert.deepStrictEqual(calls[0][2], { detached: true, stdio: "ignore" });
+  assert.deepStrictEqual(calls[1], ["unref"]);
+});
+
+test("launchWindowsAppFromWsl silently no-ops when windows-app-path is missing (not paired yet)", () => {
+  const calls = [];
+  const result = launchWindowsAppFromWsl({
+    readFileSync: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); },
+    spawn: (...args) => { calls.push(args); return { unref() {} }; },
+  });
+
+  assert.strictEqual(result, false);
+  assert.deepStrictEqual(calls, []);
 });
